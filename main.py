@@ -46,6 +46,9 @@ TELEGRAM_TOKEN = os.getenv('TELEGRAM_TOKEN')
 TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID')
 REDDIT_SUBREDDIT = os.getenv('REDDIT_SUBREDDIT')
 
+
+logging.getLogger('httpx').setLevel(logging.WARNING)
+
 discord_channels = {
     'reddit': {
         'fun': int(os.getenv('DISCORD_FUN_REDDIT')),
@@ -369,7 +372,7 @@ async def send_to_telegram_channel(telegram_bot: telegram.Bot, thread_id: str, p
                 message_thread_id=thread_id,
             )
     except Exception as exception:  # pylint: disable=broad-except
-        logging.error('Error sending message %s to telegram: %s', post.message, exception)
+        logging.error('Error sending message to telegram: %s', type(exception).__name__)
 
 
 async def deliver_telegram_item(message, telegram_bot):
