@@ -130,6 +130,12 @@
       <outline type="rss" text="Numaproj" title="Numaproj" htmlUrl="https://blog.numaproj.io/" xmlUrl="https://blog.numaproj.io/feed" />
       <outline type="rss" text="PhonePe Tech Blog" title="PhonePe Tech Blog" htmlUrl="https://tech.phonepe.com/" xmlUrl="https://tech.phonepe.com/rss.xml" />
       <outline type="rss" text="BigBinary Blog" title="BigBinary Blog" htmlUrl="https://www.bigbinary.com/blog/all" xmlUrl="https://www.bigbinary.com/blog/feed.xml" />
+        <outline type="rss" text="Zerodha Tech Blog" title="Zerodha Tech Blog" htmlUrl="https://zerodha.tech/" xmlUrl="https://zerodha.tech/index.xml" />
+        <outline type="rss" text="Observability Real Talk" title="Observability Real Talk" htmlUrl="https://newsletter.signoz.io" xmlUrl="https://newsletter.signoz.io/feed" />
+        <outline type="rss" text="Databricks" title="Databricks" htmlUrl="https://www.databricks.com" xmlUrl="https://www.databricks.com/feed" />
+        <outline type="rss" text="Purism" title="Purism" htmlUrl="https://puri.sm/" xmlUrl="https://puri.sm/feed/index.xml" />
+        <outline type="rss" text="Meta Engineering" title="Meta Engineering" htmlUrl="https://engineering.fb.com/" xmlUrl="https://engineering.fb.com/feed/" />
+        <outline type="rss" text="Reproducible Hardware and Build Engineering on HDL Factory" title="Reproducible Hardware and Build Engineering on HDL Factory" htmlUrl="https://www.hdlfactory.com/" xmlUrl="https://www.hdlfactory.com/index.xml" />
     </outline>
   </body>
 </opml>

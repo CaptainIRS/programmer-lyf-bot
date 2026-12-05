@@ -29,7 +29,6 @@
       <outline type="rss" text="Zig Devlog" title="Zig Devlog" htmlUrl="https://ziglang.org/devlog/" xmlUrl="https://ziglang.org/devlog/index.xml" />
       <outline type="rss" text="PgDog Blog" title="PgDog Blog" htmlUrl="https://pgdog.dev/blog" xmlUrl="https://pgdog.dev/feed.xml" />
       <outline type="rss" text="ParadeDB Blog" title="ParadeDB Blog" htmlUrl="https://www.paradedb.com/blog" xmlUrl="https://www.paradedb.com/feed.xml" />
-      <outline type="rss" text="Ziggit – A Zig community" title="Ziggit – A Zig community" htmlUrl="https://ziggit.dev/" xmlUrl="https://ziggit.dev/latest.rss" />
       <outline type="rss" text="DBOS Blog" title="DBOS Blog" htmlUrl="https://dbos.dev/blog/" xmlUrl="https://dbos.dev/blog/rss.xml" />
       <outline type="rss" text="Pyrefly Blog" title="Pyrefly Blog" htmlUrl="https://pyrefly.org/blog/" xmlUrl="https://pyrefly.org/blog/rss.xml" />
       <outline type="rss" text="DuckDB Blog" title="DuckDB Blog" htmlUrl="https://duckdb.org/news/" xmlUrl="https://duckdb.org/feed.xml" />
@@ -56,6 +55,7 @@
       <outline type="rss" text="Clojure News" title="Clojure News" htmlUrl="https://clojure.org/news/news" xmlUrl="https://clojure.org/feed.xml" />
       <outline type="rss" text="Haiku Project Blog" title="Haiku Project Blog" htmlUrl="https://www.haiku-os.org/blog/" xmlUrl="https://www.haiku-os.org/blog/index.xml" />
       <outline type="rss" text="Chrome for Developers Blog" title="Chrome for Developers Blog" htmlUrl="https://developer.chrome.com/blog" xmlUrl="https://developer.chrome.com/static/blog/feed.xml" />
+      <outline type="rss" text="Perfetto Blog" title="Perfetto Blog" htmlUrl="https://perfetto.dev/blog/" xmlUrl="https://perfetto.dev/blog/atom.xml" />
     </outline>
   </body>
 </opml>

@@ -519,6 +519,17 @@
         <outline type="rss" text="Ken Jin’s Blog" title="Ken Jin’s Blog" htmlUrl="https://fidget-spinner.github.io/" xmlUrl="https://fidget-spinner.github.io/feed.xml" />
         <outline type="rss" text="Simon Willison’s Weblog" title="Simon Willison’s Weblog" htmlUrl="https://simonwillison.net/" xmlUrl="https://simonwillison.net/atom/everything/" />
         <outline type="rss" text="Sutter’s Mill" title="Sutter’s Mill" htmlUrl="https://herbsutter.com/" xmlUrl="https://herbsutter.com/feed/" />
+        <outline type="rss" text="akrm al-hakimi — journal" title="akrm al-hakimi — journal" htmlUrl="https://cachebag.sh/" xmlUrl="https://cachebag.sh/rss.xml" />
+        <outline type="rss" text="Stephen Cleary (the blog)" title="Stephen Cleary (the blog)" htmlUrl="https://blog.stephencleary.com/" xmlUrl="https://feeds.feedburner.com/NitoPrograms" />
+        <outline type="rss" text="sankalp&#x27;s blog" title="sankalp&#x27;s blog" htmlUrl="https://sankalp.bearblog.dev/" xmlUrl="https://sankalp.bearblog.dev/feed/" />
+        <outline type="rss" text="Rach Smith&#x27;s notes &amp; nuggets" title="Rach Smith&#x27;s notes &amp; nuggets" htmlUrl="https://rachsmith.com" xmlUrl="https://rachsmith.com/feed.xml" />
+        <outline type="rss" text="Database Architects" title="Database Architects" htmlUrl="https://databasearchitects.blogspot.com/" xmlUrl="https://databasearchitects.blogspot.com/feeds/posts/default" />
+        <outline type="rss" text="Sushant Dhiman" title="Sushant Dhiman" htmlUrl="https://sushantdhiman.dev/" xmlUrl="https://sushantdhiman.dev/index.xml" />
+        <outline type="rss" text="Andrew Odendaal" title="Andrew Odendaal" htmlUrl="https://andrewodendaal.com/" xmlUrl="https://andrewodendaal.com/index.xml" />
+        <outline type="rss" text="Vishnu Jayadevan" title="Vishnu Jayadevan" htmlUrl="https://vishnujayadevan.com" xmlUrl="https://vishnujayadevan.com/rss.xml" />
+        <outline type="rss" text="Ruminations of a Programmer" title="Ruminations of a Programmer" htmlUrl="https://debasishg.github.io" xmlUrl="https://debasishg.github.io/atom.xml" />
+        <outline type="rss" text="My Portfolio" title="My Portfolio" htmlUrl="https://frostzt.com" xmlUrl="https://frostzt.com/rss" />
+        <outline type="rss" text="Farnam Street" title="Farnam Street" htmlUrl="https://fs.blog/" xmlUrl="https://fs.blog/feed/" />
     </outline>
     </body>
 </opml>

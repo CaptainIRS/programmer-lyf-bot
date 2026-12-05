@@ -13,6 +13,9 @@
         <outline title="Learn and Burn | Unbox Research" htmlUrl="https://learnandburn.ai" xmlUrl="https://learnandburn.ai/feed" />
         <outline type="rss" text="More Than Moore" title="More Than Moore" htmlUrl="https://morethanmoore.substack.com/" xmlUrl="https://morethanmoore.substack.com/feed" />
         <outline type="rss" text="Chips and Cheese" title="Chips and Cheese" htmlUrl="https://chipsandcheese.com/" xmlUrl="https://chipsandcheese.com/feed" />
+        <outline type="rss" text="LWN.net" title="LWN.net" htmlUrl="https://lwn.net" xmlUrl="https://lwn.net/headlines/rss" />
+        <outline type="rss" text="InfoQ News" title="InfoQ News" htmlUrl="https://www.infoq.com/news/" xmlUrl="https://feed.infoq.com/news/" />
+        <outline type="rss" text="The New Stack" title="The New Stack" htmlUrl="https://thenewstack.io/" xmlUrl="https://thenewstack.io/feed/" />
     </outline>
   </body>
 </opml>
