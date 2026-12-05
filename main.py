@@ -6,12 +6,14 @@ import asyncio
 import logging
 import mimetypes
 import os
+import signal
 import sys
 import tempfile
 from multiprocessing import JoinableQueue, Process
 from time import sleep
 
 import aiofiles
+import aiohttp
 import discord
 import simplematrixbotlib as botlib
 import telegram
@@ -32,9 +34,10 @@ from util.embed_utils import (RedditPost, TelegramPost, create_blog_embed,
                               create_reddit_matrix_post,
                               create_reddit_telegram_post)
 from util.load_config import load_config
-from util.requests import fetch_image_to_file
 
 logging.basicConfig(level=logging.INFO)
+
+ITEM_TIMEOUT_SECONDS = 60
 
 load_dotenv(override=True)
 
@@ -102,6 +105,45 @@ matrix_rooms = {
     },
     'forum': os.getenv('MATRIX_FORUMS'),
 }
+
+
+class DeliveryItem:
+    """Acknowledge a delivery after success, failure, or timeout."""
+
+    def __init__(self, queue, platform, message):
+        self.queue = queue
+        self.platform = platform
+        self.message = message
+        self.previous_handler = None
+
+    def __enter__(self):
+        def on_timeout(_signum, _frame):
+            raise TimeoutError('Reddit delivery timed out')
+
+        self.previous_handler = signal.signal(signal.SIGALRM, on_timeout)
+        signal.alarm(ITEM_TIMEOUT_SECONDS)
+        return self
+
+    def __exit__(self, exc_type, exception, traceback):
+        if self.previous_handler is not None:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, self.previous_handler)
+        post = self.message[2]
+        title = post.get('title', '<untitled>') if isinstance(post, dict) else '<unknown>'
+        if isinstance(exception, (TimeoutError, asyncio.TimeoutError)):
+            logging.error('%s delivery timed out after %s seconds: %s (%s)',
+                          self.platform, ITEM_TIMEOUT_SECONDS, title, self.message[:2])
+        elif isinstance(exception, Exception):
+            logging.error('%s delivery failed: %s (%s)', self.platform, title, self.message[:2],
+                          exc_info=(exc_type, exception, traceback))
+        self.queue.task_done()
+        return isinstance(exception, Exception)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exception, traceback):
+        return self.__exit__(exc_type, exception, traceback)
 
 
 class Updater:  # pylint: disable=too-few-public-methods
@@ -175,21 +217,25 @@ class DiscordBot(commands.Bot):
             if message is None:
                 self.queue.task_done()
                 break
-            source, channel, post = message
-            if source == 'reddit':
-                embed = create_reddit_embed(channel, post)
-                await self.send_embed(discord_channels['reddit'][channel['category']], embed)
-            elif source == 'blog':
-                embed = create_blog_embed(post)
-                await self.send_embed(discord_channels['blog'][channel], embed)
-            elif source == 'forum':
-                embed = create_forum_embed(channel, post)
-                await self.send_embed(discord_channels['forum'], embed)
-            self.queue.task_done()
+            async with DeliveryItem(self.queue, 'Discord', message):
+                await asyncio.wait_for(self.deliver_item(message), ITEM_TIMEOUT_SECONDS)
             await asyncio.sleep(3)
         channel = self.get_channel(discord_channels['debug'])
         await channel.send(file=discord.File('/tmp/debug.log'))
         await self.close()
+
+    async def deliver_item(self, message):
+        """Send one queued item to Discord."""
+        source, channel, post = message
+        if source == 'reddit':
+            embed = create_reddit_embed(channel, post)
+            await self.send_embed(discord_channels['reddit'][channel['category']], embed)
+        elif source == 'blog':
+            embed = create_blog_embed(post)
+            await self.send_embed(discord_channels['blog'][channel], embed)
+        elif source == 'forum':
+            embed = create_forum_embed(channel, post)
+            await self.send_embed(discord_channels['forum'], embed)
 
     async def send_embed(self, channel_id: int, embed: discord.Embed):
         '''
@@ -227,7 +273,16 @@ def run_matrix_bot(queue: JoinableQueue):
 
     async def get_matrix_content_uri(image_url: str):
         image_filepath = os.path.join(tempfile.gettempdir(), os.path.basename(image_url))
-        if not fetch_image_to_file(image_url, image_filepath):
+        try:
+            timeout = aiohttp.ClientTimeout(total=25)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(image_url, ssl=False) as response:
+                    response.raise_for_status()
+                    content = await response.read()
+            async with aiofiles.open(image_filepath, 'wb') as image_file:
+                await image_file.write(content)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exception:
+            logging.error('Cannot fetch image %s: %s', image_url, exception)
             return None
         mime_type = mimetypes.guess_type(image_filepath)[0]
 
@@ -245,7 +300,35 @@ def run_matrix_bot(queue: JoinableQueue):
             return None
         return resp.content_uri
 
-    @bot.listener.on_startup
+    async def deliver_item(message):
+        """Send one queued item to Matrix."""
+        source, channel, post = message
+        if source == 'reddit':
+            matrix_post = create_reddit_matrix_post(channel, post)
+            if matrix_post.image_url:
+                matrix_content_uri = await get_matrix_content_uri(matrix_post.image_url)
+                if matrix_content_uri:
+                    matrix_post.markdown = matrix_post.markdown.replace(
+                        matrix_post.image_url, matrix_content_uri)
+            await bot.api.send_markdown_message(
+                room_id=matrix_rooms['reddit'][channel['category']],
+                message=matrix_post.markdown)
+        elif source == 'blog':
+            matrix_post = create_blog_matrix_post(post)
+            if matrix_post.image_url:
+                matrix_content_uri = await get_matrix_content_uri(matrix_post.image_url)
+                if matrix_content_uri:
+                    matrix_post.markdown = matrix_post.markdown.replace(
+                        matrix_post.image_url, matrix_content_uri)
+            await bot.api.send_markdown_message(
+                room_id=matrix_rooms['blog'][channel],
+                message=matrix_post.markdown)
+        elif source == 'forum':
+            matrix_post = create_forum_matrix_post(channel, post)
+            await bot.api.send_markdown_message(
+                room_id=matrix_rooms['forum'],
+                message=matrix_post.markdown)
+
     async def on_startup(room_id: str):
         if room_id != matrix_space:
             return
@@ -254,35 +337,11 @@ def run_matrix_bot(queue: JoinableQueue):
             if message is None:
                 queue.task_done()
                 break
-            source, channel, post = message
-            if source == 'reddit':
-                matrix_post = create_reddit_matrix_post(channel, post)
-                if matrix_post.image_url:
-                    matrix_content_uri = await get_matrix_content_uri(matrix_post.image_url)
-                    if matrix_content_uri:
-                        matrix_post.markdown = matrix_post.markdown.replace(
-                            matrix_post.image_url, matrix_content_uri)
-                await bot.api.send_markdown_message(
-                    room_id=matrix_rooms['reddit'][channel['category']],
-                    message=matrix_post.markdown)
-            elif source == 'blog':
-                matrix_post = create_blog_matrix_post(post)
-                if matrix_post.image_url:
-                    matrix_content_uri = await get_matrix_content_uri(matrix_post.image_url)
-                    if matrix_content_uri:
-                        matrix_post.markdown = matrix_post.markdown.replace(
-                            matrix_post.image_url, matrix_content_uri)
-                await bot.api.send_markdown_message(
-                    room_id=matrix_rooms['blog'][channel],
-                    message=matrix_post.markdown)
-            elif source == 'forum':
-                matrix_post = create_forum_matrix_post(channel, post)
-                await bot.api.send_markdown_message(
-                    room_id=matrix_rooms['forum'],
-                    message=matrix_post.markdown)
-            queue.task_done()
+            async with DeliveryItem(queue, 'Matrix', message):
+                await asyncio.wait_for(deliver_item(message), ITEM_TIMEOUT_SECONDS)
             await asyncio.sleep(1)
         await bot.async_client.logout()
+    bot.listener.on_startup(on_startup)
     bot.run()
 
 
@@ -313,6 +372,24 @@ async def send_to_telegram_channel(telegram_bot: telegram.Bot, thread_id: str, p
         logging.error('Error sending message %s to telegram: %s', post.message, exception)
 
 
+async def deliver_telegram_item(message, telegram_bot):
+    """Send one queued item to Telegram."""
+    source, channel, post = message
+    if source == 'reddit':
+        telegram_post = create_reddit_telegram_post(channel, post)
+        await send_to_telegram_channel(
+            telegram_bot,
+            telegram_threads['reddit'][channel['category']],
+            telegram_post
+        )
+    elif source == 'blog':
+        telegram_post = create_blog_telegram_post(post)
+        await send_to_telegram_channel(telegram_bot, telegram_threads['blog'][channel], telegram_post)
+    elif source == 'forum':
+        telegram_post = create_forum_telegram_post(channel, post)
+        await send_to_telegram_channel(telegram_bot, telegram_threads['forum'], telegram_post)
+
+
 async def send_telegram_messages(queue: JoinableQueue, telegram_bot: telegram.Bot):
     '''
     Send messages to telegram
@@ -323,21 +400,9 @@ async def send_telegram_messages(queue: JoinableQueue, telegram_bot: telegram.Bo
             if message is None:
                 queue.task_done()
                 break
-            source, channel, post = message
-            if source == 'reddit':
-                telegram_post = create_reddit_telegram_post(channel, post)
-                await send_to_telegram_channel(
-                    telegram_bot,
-                    telegram_threads['reddit'][channel['category']],
-                    telegram_post
-                )
-            elif source == 'blog':
-                telegram_post = create_blog_telegram_post(post)
-                await send_to_telegram_channel(telegram_bot, telegram_threads['blog'][channel], telegram_post)
-            elif source == 'forum':
-                telegram_post = create_forum_telegram_post(channel, post)
-                await send_to_telegram_channel(telegram_bot, telegram_threads['forum'], telegram_post)
-            queue.task_done()
+            async with DeliveryItem(queue, 'Telegram', message):
+                await asyncio.wait_for(
+                    deliver_telegram_item(message, telegram_bot), ITEM_TIMEOUT_SECONDS)
             await asyncio.sleep(3)
 
 
@@ -383,19 +448,18 @@ def run_reddit_bot(queue: JoinableQueue):
         if message is None:
             queue.task_done()
             break
-        source, channel, post = message
-        if source == 'reddit':
-            queue.task_done()
-            continue
-        if source == 'blog':
-            reddit_post = create_blog_reddit_post(post)
-            flair = reddit_flairs['blog'][channel]
-            send_to_subreddit(reddit_client, flair, reddit_post)
-        elif source == 'forum':
-            reddit_post = create_forum_reddit_post(channel, post)
-            flair = reddit_flairs['forum']
-            send_to_subreddit(reddit_client, flair, reddit_post)
-        queue.task_done()
+        with DeliveryItem(queue, 'Reddit', message):
+            source, channel, post = message
+            if source == 'reddit':
+                continue
+            if source == 'blog':
+                reddit_post = create_blog_reddit_post(post)
+                flair = reddit_flairs['blog'][channel]
+                send_to_subreddit(reddit_client, flair, reddit_post)
+            elif source == 'forum':
+                reddit_post = create_forum_reddit_post(channel, post)
+                flair = reddit_flairs['forum']
+                send_to_subreddit(reddit_client, flair, reddit_post)
         sleep(1)
 
 
