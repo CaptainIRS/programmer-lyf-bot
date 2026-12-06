@@ -9,7 +9,8 @@ import os
 import signal
 import sys
 import tempfile
-from multiprocessing import JoinableQueue, Process
+from dataclasses import dataclass
+from multiprocessing import JoinableQueue, Process, Value
 from time import sleep
 
 import aiofiles
@@ -110,13 +111,28 @@ matrix_rooms = {
 }
 
 
+@dataclass
+class DeliveryProgress:
+    """Track processed items for one delivery worker."""
+
+    total: object
+    processed: int = 0
+
+    def record(self, platform):
+        """Log the number processed against the number queued so far."""
+        self.processed += 1
+        logging.info('%s delivery progress: processed=%d queued=%d',
+                     platform, self.processed, self.total.value)
+
+
 class DeliveryItem:
     """Acknowledge a delivery after success, failure, or timeout."""
 
-    def __init__(self, queue, platform, message):
+    def __init__(self, queue, platform, message, progress):
         self.queue = queue
         self.platform = platform
         self.message = message
+        self.progress = progress
         self.previous_handler = None
 
     def __enter__(self):
@@ -140,6 +156,7 @@ class DeliveryItem:
             logging.error('%s delivery failed: %s (%s)', self.platform, title, self.message[:2],
                           exc_info=(exc_type, exception, traceback))
         self.queue.task_done()
+        self.progress.record(self.platform)
         return isinstance(exception, Exception)
 
     async def __aenter__(self):
@@ -205,8 +222,9 @@ class DiscordBot(commands.Bot):
     Discord bot
     '''
 
-    def __init__(self, command_prefix: str, queue: JoinableQueue):
+    def __init__(self, command_prefix: str, queue: JoinableQueue, progress):
         self.queue = queue
+        self.progress = progress
         intents = discord.Intents.default()
         super().__init__(command_prefix=command_prefix, intents=intents)
 
@@ -220,12 +238,14 @@ class DiscordBot(commands.Bot):
             if message is None:
                 self.queue.task_done()
                 break
-            async with DeliveryItem(self.queue, 'Discord', message):
+            async with DeliveryItem(self.queue, 'Discord', message, self.progress):
                 await asyncio.wait_for(self.deliver_item(message), ITEM_TIMEOUT_SECONDS)
             await asyncio.sleep(3)
+        logging.info('Discord delivery queue received shutdown marker')
         channel = self.get_channel(discord_channels['debug'])
         await channel.send(file=discord.File('/tmp/debug.log'))
         await self.close()
+        logging.info('Discord client closed')
 
     async def deliver_item(self, message):
         """Send one queued item to Discord."""
@@ -256,15 +276,15 @@ class DiscordBot(commands.Bot):
         await self.close()
 
 
-def run_discord_bot(queue: JoinableQueue):
+def run_discord_bot(queue: JoinableQueue, progress):
     '''
     Run discord bot
     '''
-    discord_bot = DiscordBot(command_prefix='./', queue=queue)
+    discord_bot = DiscordBot(command_prefix='./', queue=queue, progress=progress)
     discord_bot.run(DISCORD_TOKEN)
 
 
-def run_matrix_bot(queue: JoinableQueue):
+def run_matrix_bot(queue: JoinableQueue, progress):
     '''
     Run matrix bot
     '''
@@ -340,12 +360,13 @@ def run_matrix_bot(queue: JoinableQueue):
             if message is None:
                 queue.task_done()
                 break
-            async with DeliveryItem(queue, 'Matrix', message):
+            async with DeliveryItem(queue, 'Matrix', message, progress):
                 await asyncio.wait_for(deliver_item(message), ITEM_TIMEOUT_SECONDS)
             await asyncio.sleep(1)
         await bot.async_client.logout()
     bot.listener.on_startup(on_startup)
     bot.run()
+    logging.info('Matrix worker exited')
 
 
 async def send_to_telegram_channel(telegram_bot: telegram.Bot, thread_id: str, post: TelegramPost):
@@ -393,7 +414,7 @@ async def deliver_telegram_item(message, telegram_bot):
         await send_to_telegram_channel(telegram_bot, telegram_threads['forum'], telegram_post)
 
 
-async def send_telegram_messages(queue: JoinableQueue, telegram_bot: telegram.Bot):
+async def send_telegram_messages(queue: JoinableQueue, telegram_bot: telegram.Bot, progress):
     '''
     Send messages to telegram
     '''
@@ -403,18 +424,19 @@ async def send_telegram_messages(queue: JoinableQueue, telegram_bot: telegram.Bo
             if message is None:
                 queue.task_done()
                 break
-            async with DeliveryItem(queue, 'Telegram', message):
+            async with DeliveryItem(queue, 'Telegram', message, progress):
                 await asyncio.wait_for(
                     deliver_telegram_item(message, telegram_bot), ITEM_TIMEOUT_SECONDS)
             await asyncio.sleep(3)
 
 
-def run_telegram_bot(queue: JoinableQueue):
+def run_telegram_bot(queue: JoinableQueue, progress):
     '''
     Run telegram bot
     '''
     telegram_bot = telegram.Bot(TELEGRAM_TOKEN)
-    asyncio.run(send_telegram_messages(queue, telegram_bot))
+    asyncio.run(send_telegram_messages(queue, telegram_bot, progress))
+    logging.info('Telegram worker exited')
 
 
 def send_to_subreddit(reddit_client: Reddit, flair_id: str, post: RedditPost):
@@ -440,7 +462,7 @@ def send_to_subreddit(reddit_client: Reddit, flair_id: str, post: RedditPost):
         logging.error('Error sending message %s to reddit: %s', post.title, exception)
 
 
-def run_reddit_bot(queue: JoinableQueue):
+def run_reddit_bot(queue: JoinableQueue, progress):
     '''
     Run reddit bot
     '''
@@ -451,7 +473,7 @@ def run_reddit_bot(queue: JoinableQueue):
         if message is None:
             queue.task_done()
             break
-        with DeliveryItem(queue, 'Reddit', message):
+        with DeliveryItem(queue, 'Reddit', message, progress):
             source, channel, post = message
             if source == 'reddit':
                 continue
@@ -464,6 +486,7 @@ def run_reddit_bot(queue: JoinableQueue):
                 flair = reddit_flairs['forum']
                 send_to_subreddit(reddit_client, flair, reddit_post)
         sleep(1)
+    logging.info('Reddit worker exited')
 
 
 def message_sender(message_queue: JoinableQueue):
@@ -471,42 +494,49 @@ def message_sender(message_queue: JoinableQueue):
     Send messages to the respective platforms
     '''
     queues = []
+    total = Value('i', 0)
     if DISCORD_TOKEN:
         logging.info('Starting discord bot')
         discord_queue = JoinableQueue()
-        queues.append(discord_queue)
-        discord_process = Process(target=run_discord_bot, args=(discord_queue,))
+        queues.append(('Discord', discord_queue))
+        discord_process = Process(target=run_discord_bot, args=(discord_queue, DeliveryProgress(total)))
         discord_process.start()
     if TELEGRAM_TOKEN:
         logging.info('Starting telegram bot')
         telegram_queue = JoinableQueue()
-        queues.append(telegram_queue)
-        telegram_process = Process(target=run_telegram_bot, args=(telegram_queue,))
+        queues.append(('Telegram', telegram_queue))
+        telegram_process = Process(target=run_telegram_bot, args=(telegram_queue, DeliveryProgress(total)))
         telegram_process.start()
     if REDDIT_SUBREDDIT:
         logging.info('Starting reddit bot')
         reddit_queue = JoinableQueue()
-        queues.append(reddit_queue)
-        reddit_process = Process(target=run_reddit_bot, args=(reddit_queue,))
+        queues.append(('Reddit', reddit_queue))
+        reddit_process = Process(target=run_reddit_bot, args=(reddit_queue, DeliveryProgress(total)))
         reddit_process.start()
     if os.getenv('MATRIX_USER') and os.getenv('MATRIX_PASSWORD'):
         logging.info('Starting matrix bot')
         matrix_queue = JoinableQueue()
-        queues.append(matrix_queue)
-        matrix_process = Process(target=run_matrix_bot, args=(matrix_queue,))
+        queues.append(('Matrix', matrix_queue))
+        matrix_process = Process(target=run_matrix_bot, args=(matrix_queue, DeliveryProgress(total)))
         matrix_process.start()
     while True:
         message = message_queue.get()
         if message is None:
             message_queue.task_done()
             break
-        for queue in queues:
+        with total.get_lock():
+            total.value += 1
+        for _, queue in queues:
             queue.put(message)
         message_queue.task_done()
-    for queue in queues:
+    logging.info('All delivery items queued: total=%d', total.value)
+    for _, queue in queues:
         queue.put(None)
-    for queue in queues:
+    for platform, queue in queues:
+        logging.info('Waiting for %s delivery queue', platform)
         queue.join()
+        logging.info('%s delivery queue complete', platform)
+    logging.info('All delivery queues complete; waiting for workers to exit')
 
 
 if __name__ == '__main__':
@@ -520,3 +550,4 @@ if __name__ == '__main__':
     sender_process.start()
     updater_process.join()
     post_queue.join()
+    logging.info('Producer queue complete; waiting for delivery workers')
