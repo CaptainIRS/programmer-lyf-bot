@@ -26,7 +26,6 @@ jobs:
         path: ${{ env.pythonLocation }}
         key: ${{ env.pythonLocation }}-${{ hashFiles('requirements-dev.txt') }}
     - name: Install dependencies
-      if: steps.cache-python.outputs.cache-hit != 'true'
       run: pip install -r requirements-dev.txt
     - name: Run feed regression tests
       run: python -m unittest discover -s tests -v
