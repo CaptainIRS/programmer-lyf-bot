@@ -11,7 +11,8 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from multiprocessing import JoinableQueue, Process, Value
-from time import sleep
+from multiprocessing.sharedctypes import Synchronized
+from time import monotonic, sleep
 
 import aiofiles
 import aiohttp
@@ -39,6 +40,7 @@ from util.load_config import load_config
 logging.basicConfig(level=logging.INFO)
 
 ITEM_TIMEOUT_SECONDS = 60
+WORKER_SHUTDOWN_SECONDS = 5
 
 load_dotenv(override=True)
 
@@ -115,7 +117,7 @@ matrix_rooms = {
 class DeliveryProgress:
     """Track processed items for one delivery worker."""
 
-    total: object
+    total: Synchronized
     processed: int = 0
 
     def record(self, platform):
@@ -489,11 +491,28 @@ def run_reddit_bot(queue: JoinableQueue, progress):
     logging.info('Reddit worker exited')
 
 
+def finish_delivery_workers(workers):
+    """Stop any workers that remain after their delivery queues are drained."""
+    deadline = monotonic() + WORKER_SHUTDOWN_SECONDS
+    for platform, worker in workers:
+        worker.join(timeout=max(0, deadline - monotonic()))
+        if worker.is_alive():
+            logging.warning('%s worker did not exit after delivery; stopping it', platform)
+            worker.terminate()
+            worker.join(timeout=WORKER_SHUTDOWN_SECONDS)
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+        elif worker.exitcode:
+            logging.error('%s worker exited with code %s', platform, worker.exitcode)
+
+
 def message_sender(message_queue: JoinableQueue):
     '''
     Send messages to the respective platforms
     '''
     queues = []
+    workers = []
     total = Value('i', 0)
     if DISCORD_TOKEN:
         logging.info('Starting discord bot')
@@ -501,24 +520,28 @@ def message_sender(message_queue: JoinableQueue):
         queues.append(('Discord', discord_queue))
         discord_process = Process(target=run_discord_bot, args=(discord_queue, DeliveryProgress(total)))
         discord_process.start()
+        workers.append(('Discord', discord_process))
     if TELEGRAM_TOKEN:
         logging.info('Starting telegram bot')
         telegram_queue = JoinableQueue()
         queues.append(('Telegram', telegram_queue))
         telegram_process = Process(target=run_telegram_bot, args=(telegram_queue, DeliveryProgress(total)))
         telegram_process.start()
+        workers.append(('Telegram', telegram_process))
     if REDDIT_SUBREDDIT:
         logging.info('Starting reddit bot')
         reddit_queue = JoinableQueue()
         queues.append(('Reddit', reddit_queue))
         reddit_process = Process(target=run_reddit_bot, args=(reddit_queue, DeliveryProgress(total)))
         reddit_process.start()
+        workers.append(('Reddit', reddit_process))
     if os.getenv('MATRIX_USER') and os.getenv('MATRIX_PASSWORD'):
         logging.info('Starting matrix bot')
         matrix_queue = JoinableQueue()
         queues.append(('Matrix', matrix_queue))
         matrix_process = Process(target=run_matrix_bot, args=(matrix_queue, DeliveryProgress(total)))
         matrix_process.start()
+        workers.append(('Matrix', matrix_process))
     while True:
         message = message_queue.get()
         if message is None:
@@ -537,6 +560,7 @@ def message_sender(message_queue: JoinableQueue):
         queue.join()
         logging.info('%s delivery queue complete', platform)
     logging.info('All delivery queues complete; waiting for workers to exit')
+    finish_delivery_workers(workers)
 
 
 if __name__ == '__main__':
